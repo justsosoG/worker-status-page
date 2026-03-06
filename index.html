@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Worker 实时状态监控</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 1400px; margin: 0 auto; }
+    header { text-align: center; color: white; margin-bottom: 30px; }
+    header h1 { font-size: 2.5rem; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.2); }
+    .last-update { font-size: 0.9rem; opacity: 0.9; }
+    .refresh-timer { display: inline-block; background: rgba(255,255,255,0.2); padding: 5px 15px; border-radius: 20px; margin-top: 10px; }
+    .workers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 20px; }
+    .worker-card {
+      background: white;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+    .worker-card:hover { transform: translateY(-5px); box-shadow: 0 15px 50px rgba(0,0,0,0.3); }
+    .worker-header { display: flex; align-items: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 2px solid #f0f0f0; }
+    .worker-avatar {
+      width: 60px; height: 60px; border-radius: 50%;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      display: flex; align-items: center; justify-content: center;
+      color: white; font-size: 1.5rem; font-weight: bold; margin-right: 15px;
+    }
+    .worker-name { font-size: 1.5rem; font-weight: 600; color: #333; }
+    .status-badge { display: inline-block; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; text-transform: uppercase; }
+    .status-idle { background: #d4edda; color: #155724; }
+    .status-working { background: #cce5ff; color: #004085; }
+    .status-offline { background: #e2e3e5; color: #383d41; }
+    .info-section { margin-bottom: 15px; }
+    .info-label { font-size: 0.85rem; color: #666; margin-bottom: 5px; font-weight: 500; }
+    .info-value { font-size: 1rem; color: #333; line-height: 1.5; }
+    .skills-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .skill-tag { background: #f0f0f0; padding: 4px 12px; border-radius: 12px; font-size: 0.8rem; color: #555; }
+    .container-status { display: flex; align-items: center; gap: 8px; }
+    .container-dot { width: 12px; height: 12px; border-radius: 50%; }
+    .container-running { background: #28a745; }
+    .container-stopped { background: #dc3545; }
+    .last-active { font-size: 0.9rem; color: #666; }
+    .error-message { background: #f8d7da; color: #721c24; padding: 20px; border-radius: 10px; text-align: center; margin-top: 20px; }
+    .loading { text-align: center; color: white; font-size: 1.2rem; padding: 50px; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    .loading-spinner { animation: pulse 1.5s ease-in-out infinite; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🤖 Worker 实时状态监控</h1>
+      <div class="last-update">最后更新：<span id="lastUpdate">-</span></div>
+      <div class="refresh-timer">下次刷新：<span id="countdown">30</span>s</div>
+    </header>
+    <div id="workersGrid" class="workers-grid">
+      <div class="loading loading-spinner">正在加载 Worker 状态...</div>
+    </div>
+    <div id="errorContainer"></div>
+  </div>
+  <script>
+    const CONFIG = { refreshInterval: 30, dataFile: 'workers.json' };
+    let countdown = CONFIG.refreshInterval, countdownTimer;
+
+    function formatTime(date) {
+      return date.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function formatRelativeTime(dateString) {
+      if (!dateString) return '未知';
+      const date = new Date(dateString), now = new Date(), diff = now - date;
+      const seconds = Math.floor(diff / 1000), minutes = Math.floor(seconds / 60);
+      const hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+      if (days > 0) return `${days}天前`;
+      if (hours > 0) return `${hours}小时前`;
+      if (minutes > 0) return `${minutes}分钟前`;
+      return '刚刚';
+    }
+
+    function getStatusClass(status) {
+      switch (status?.toLowerCase()) {
+        case 'idle': case '空闲': return 'status-idle';
+        case 'working': case '工作中': return 'status-working';
+        default: return 'status-offline';
+      }
+    }
+
+    function getStatusText(status) {
+      switch (status?.toLowerCase()) {
+        case 'idle': case '空闲': return '空闲';
+        case 'working': case '工作中': return '工作中';
+        default: return '离线';
+      }
+    }
+
+    function createWorkerCard(worker) {
+      const statusClass = getStatusClass(worker.status), statusText = getStatusText(worker.status);
+      const avatarText = worker.name?.charAt(0).toUpperCase() || '?';
+      const containerClass = worker.containerStatus === 'running' ? 'container-running' : 'container-stopped';
+      const containerText = worker.containerStatus === 'running' ? '运行中' : '已停止';
+      const skillsHtml = worker.skills?.length > 0
+        ? worker.skills.map(skill => `<span class="skill-tag">${skill}</span>`).join('')
+        : '<span style="color: #999;">暂无技能</span>';
+      return `
+        <div class="worker-card">
+          <div class="worker-header">
+            <div class="worker-avatar">${avatarText}</div>
+            <div><div class="worker-name">${worker.name || '未知 Worker'}</div><span class="status-badge ${statusClass}">${statusText}</span></div>
+          </div>
+          <div class="info-section"><div class="info-label">当前任务</div><div class="info-value">${worker.currentTask || '无'}</div></div>
+          <div class="info-section"><div class="info-label">技能</div><div class="skills-list">${skillsHtml}</div></div>
+          <div class="info-section"><div class="info-label">容器状态</div><div class="container-status"><span class="container-dot ${containerClass}"></span><span>${containerText}</span></div></div>
+          <div class="info-section"><div class="info-label">最后活动</div><div class="last-active">${formatRelativeTime(worker.lastActive)}</div></div>
+        </div>
+      `;
+    }
+
+    function renderWorkers(workers) {
+      const grid = document.getElementById('workersGrid');
+      if (!workers || workers.length === 0) { grid.innerHTML = '<div class="loading">暂无 Worker 数据</div>'; return; }
+      grid.innerHTML = workers.map(createWorkerCard).join('');
+    }
+
+    function showError(message) {
+      document.getElementById('errorContainer').innerHTML = `<div class="error-message">${message}</div>`;
+    }
+
+    async function loadWorkers() {
+      try {
+        const response = await fetch(`${CONFIG.dataFile}?t=${Date.now()}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const workers = await response.json();
+        renderWorkers(workers);
+        document.getElementById('lastUpdate').textContent = formatTime(new Date());
+        document.getElementById('errorContainer').innerHTML = '';
+      } catch (error) {
+        console.error('加载数据失败:', error);
+        showError(`加载 Worker 状态失败：${error.message}<br>请确保 workers.json 文件存在且格式正确`);
+      }
+    }
+
+    function startCountdown() {
+      countdown = CONFIG.refreshInterval;
+      document.getElementById('countdown').textContent = countdown;
+      if (countdownTimer) clearInterval(countdownTimer);
+      countdownTimer = setInterval(() => {
+        countdown--;
+        document.getElementById('countdown').textContent = countdown;
+        if (countdown <= 0) { loadWorkers(); countdown = CONFIG.refreshInterval; }
+      }, 1000);
+    }
+
+    document.addEventListener('DOMContentLoaded', () => { loadWorkers(); startCountdown(); });
+  </script>
+</body>
+</html>

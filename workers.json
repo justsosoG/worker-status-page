@@ -1,0 +1,34 @@
+[
+  {
+    "name": "youzi",
+    "status": "working",
+    "currentTask": "创建实时状态页面并上传到 GitHub",
+    "skills": ["frontend-development", "html", "css", "javascript"],
+    "containerStatus": "running",
+    "lastActive": "2026-03-06T01:45:00Z"
+  },
+  {
+    "name": "codex",
+    "status": "idle",
+    "currentTask": null,
+    "skills": ["backend-development", "python", "nodejs", "database"],
+    "containerStatus": "running",
+    "lastActive": "2026-03-06T01:40:00Z"
+  },
+  {
+    "name": "analyst",
+    "status": "working",
+    "currentTask": "数据分析报告生成",
+    "skills": ["data-analysis", "python", "machine-learning"],
+    "containerStatus": "running",
+    "lastActive": "2026-03-06T01:44:30Z"
+  },
+  {
+    "name": "designer",
+    "status": "offline",
+    "currentTask": null,
+    "skills": ["ui-design", "figma", "illustration"],
+    "containerStatus": "stopped",
+    "lastActive": "2026-03-05T18:00:00Z"
+  }
+]
